@@ -1697,7 +1697,7 @@ jobs:
                 $warned = $true
                 $leftMin = [int][Math]::Max(1, [Math]::Round(($end - [DateTimeOffset]::UtcNow).TotalMinutes))
                 $roomMin = [int][Math]::Max(0, [Math]::Floor(($capEnd - $end).TotalMinutes))
-                Send-Tg 'warn' @{ left = $leftMin; cap = $roomMin }
+                Send-Tg 'warn' @{ left = $leftMin; cap = $roomMin; drive = ($env:RC_SYNC -eq '1') }
               }
               $req = Get-ExtendRequest
               if ($req -gt 0) {
@@ -1767,7 +1767,18 @@ jobs:
         if: always() && env.RC_SYNC == '1'
         shell: pwsh
         run: |
-          try { & pwsh -NoProfile -File $env:RC_SYNC_SCRIPT up; Write-Host 'Perubahan terakhir tersimpan ke Drive.' } catch { Write-Host 'Simpan terakhir gagal.' }
+          $ok = $false
+          try { & pwsh -NoProfile -File $env:RC_SYNC_SCRIPT up; $ok = ($LASTEXITCODE -eq 0) } catch { $ok = $false }
+          if ($ok) { Write-Host 'Perubahan terakhir tersimpan ke Drive.' } else { Write-Host 'Simpan terakhir gagal.' }
+          # Kabari lewat Telegram (hanya kalau tiket ada dan bukan sesi yang akan menyambung sendiri)
+          try {
+            $gen = -1; if ($env:CHAIN -match '^\d$') { $gen = [int]$env:CHAIN }
+            $handoff = ($gen -ge 0 -and $gen -lt 3 -and [int]$env:MINUTES -ge 40)
+            if ((-not [string]::IsNullOrWhiteSpace($env:TG_TICKET)) -and (-not [string]::IsNullOrWhiteSpace($env:DRIVE_API)) -and (-not $handoff)) {
+              $b = @{ ticket = $env:TG_TICKET; sid = $env:SID; repo = $env:GITHUB_REPOSITORY; kind = 'backup'; ok = $ok; end = [DateTimeOffset]::UtcNow.ToString('o'); os = $env:RLABEL; user = $env:RUSER }
+              Invoke-RestMethod -Method Post -Uri ($env:DRIVE_API.TrimEnd('/') + '/api/tg') -ContentType 'application/json' -Body ($b | ConvertTo-Json -Compress) -TimeoutSec 20 | Out-Null
+            }
+          } catch { Write-Host 'Notifikasi Telegram gagal dikirim.' }
           exit 0
 
       - name: Simpan pengaturan desktop
