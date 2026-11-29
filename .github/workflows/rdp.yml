@@ -18,6 +18,7 @@ on:
           - windows-2025
           - ubuntu-22.04
           - ubuntu-24.04
+          - ubuntu-26.04
           - windows-11-dockur
       username:
         description: 'Username akses desktop'
@@ -1359,7 +1360,9 @@ jobs:
             $fp = $env:FRP.Split('|')
             if ($fp.Count -ge 3 -and $fp[0] -match '^[^:\s]+:\d+$' -and $fp[1] -and $fp[2] -match '^\d+-\d+$') {
               Write-Host "::add-mask::$($fp[1])"
-              $frp = @{ host = $fp[0].Split(':')[0]; port = [int]$fp[0].Split(':')[1]; token = $fp[1]; lo = [int]$fp[2].Split('-')[0]; hi = [int]$fp[2].Split('-')[1] }
+              $frp = @{ host = $fp[0].Split(':')[0]; port = [int]$fp[0].Split(':')[1]; token = $fp[1]; lo = [int]$fp[2].Split('-')[0]; hi = [int]$fp[2].Split('-')[1]; pref = 0 }
+              # Port pilihan (kolom ke-4): dicoba dulu supaya alamat mesin sama tiap sesi. Kalau sedang dipakai, jatuh ke port acak.
+              if ($fp.Count -ge 4 -and $fp[3] -match '^\d+$') { $pf = [int]$fp[3]; if ($pf -ge $frp.lo -and $pf -le $frp.hi) { $frp.pref = $pf } }
             }
           }
           $useFrp = [bool]$frp
@@ -1460,7 +1463,9 @@ jobs:
             Remove-Item $outf, $errf -ErrorAction SilentlyContinue
             if ($useFrp) {
               $cfg = Join-Path $work 'frpc.toml'
-              foreach ($rp in (@(($frp.lo)..($frp.hi)) | Sort-Object { Get-Random })) {
+              $tryPorts = @(@(($frp.lo)..($frp.hi)) | Sort-Object { Get-Random })
+              if ($frp.pref -gt 0) { $tryPorts = @($frp.pref) + @($tryPorts | Where-Object { $_ -ne $frp.pref }) }
+              foreach ($rp in $tryPorts) {
                 Remove-Item $outf, $errf -ErrorAction SilentlyContinue
                 $lines = @(
                   "serverAddr = `"$($frp.host)`"",
@@ -1657,6 +1662,7 @@ jobs:
               Invoke-RestMethod -Method Post -Uri ($env:DRIVE_API.TrimEnd('/') + '/api/tg') -ContentType 'application/json' -Body ($b | ConvertTo-Json -Compress) -TimeoutSec 20 | Out-Null
             } catch { Write-Host 'Notifikasi Telegram gagal dikirim.' }
           }
+          if ($gen -le 0 -and $t -and $t.host) { Send-Tg 'ready' @{ addr = ('{0}:{1}' -f $t.host, $t.port) } }
           function Get-ExtendRequest {
             try {
               $p = "repos/$($env:GITHUB_REPOSITORY)/contents/.runova/$($env:SID).extend"
